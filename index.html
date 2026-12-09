@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loading Screen</title>
+<meta name="claude:search" content="A full-screen loading screen slideshow in the style of a Rockstar open-world game. Press Start and illustrated scenes crossfade with a slow cinematic zoom while a small spinner turns in the corner. Optional soundtrack plays on start.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#000;--fg:#fff}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--fg);overflow:hidden;font-family:"Oswald","Arial Narrow",Arial,sans-serif}
+body.running{cursor:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0;background:#000;overflow:hidden}
+.slide{position:absolute;inset:0;overflow:hidden;opacity:0;will-change:opacity}
+.slide img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;will-change:transform;transform-origin:50% 50%;backface-visibility:hidden}
+#vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 62%,rgba(0,0,0,.28) 100%)}
+#spinner{position:fixed;right:2.2vw;bottom:3.2vh;width:34px;height:34px;opacity:0;transition:opacity 1.2s ease}
+body.running #spinner{opacity:.92}
+#spinner svg{width:100%;height:100%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#black{position:fixed;inset:0;background:#000;pointer-events:none;opacity:1}
+</style>
+<div id="stage"></div>
+<div id="vignette"></div>
+<div id="black"></div>
+<div id="spinner" aria-hidden="true">
+  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="15" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="4"/><path d="M20 5a15 15 0 0 1 15 15" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg>
+</div>
+
+<style>
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:#000;z-index:10;transition:opacity .6s ease}
+#start.gone{opacity:0;pointer-events:none}
+#startBtn{font:700 22px/1 "Oswald",Arial,sans-serif;letter-spacing:.32em;text-transform:uppercase;color:#fff;background:transparent;border:2px solid #fff;padding:18px 44px 18px 52px;cursor:pointer;transition:background .2s,color .2s}
+#startBtn:hover,#startBtn:focus-visible{background:#fff;color:#000;outline:none}
+#fsBtn{font:500 13px/1 "Oswald",Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:rgba(255,255,255,.6);background:transparent;border:1px solid rgba(255,255,255,.35);padding:10px 20px;cursor:pointer;transition:color .2s,border-color .2s}
+#fsBtn:hover,#fsBtn:focus-visible{color:#fff;border-color:#fff;outline:none}
+#audioPick{font:500 13px/1 "Oswald",Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:rgba(255,255,255,.5);cursor:pointer}
+#audioPick:hover{color:#fff}
+#audioPick input{display:none}
+#hint{position:fixed;bottom:3vh;left:0;right:0;text-align:center;font:500 12px/1 "Oswald",Arial,sans-serif;letter-spacing:.2em;color:rgba(255,255,255,.35);text-transform:uppercase}
+</style>
+<div id="start">
+  <button id="startBtn" type="button">Start</button>
+  <button id="fsBtn" type="button">Full screen</button>
+  <label id="audioPick"><span id="audioLabel">+ Add soundtrack (optional)</span><input id="audioFile" type="file" accept="audio/*"></label>
+  <div id="hint">Esc to stop</div>
+</div>
+
+<audio id="music" loop preload="auto"></audio>
+
+<script>
+/* ============ TIMING CONFIG (tune these against a reference clip) ============ */
+const CONFIG = {
+  IMAGES: ["img/1.jpg","img/2.jpg","img/3.jpg","img/4.jpg","img/5.jpg","img/6.jpg","img/7.jpg","img/8.jpg","img/9.jpg"],
+  HOLD_MS: 5000,          // time from one slide starting to the next starting
+  FADE_MS: 1200,          // crossfade length (new slide fades in over old one)
+  INTRO_FADE_MS: 2000,    // black -> first image on Start
+  ZOOM_FROM: 1.00,        // start scale
+  ZOOM_TO: 1.08,          // end scale (reached at end of slide's life)
+  PAN_PX_PCT: 1.2,        // slow drift, % of width/height, alternates direction per slide
+  FADE_EASE: "ease-in-out",
+  ZOOM_EASE: "linear",
+  SHUFFLE: true,         // random order each round; every image shows once per round
+  LOOP: true,
+  AUDIO_SRC: "audio/soundtrack.mp3"           // set to a file path for a bundled soundtrack
+};
+/* ============================================================================ */
+
+const stage = document.getElementById("stage");
+const startEl = document.getElementById("start");
+const black = document.getElementById("black");
+const music = document.getElementById("music");
+let timer = null, running = false, idx = 0, order = [], current = null;
+
+CONFIG.IMAGES.forEach(src => { const i = new Image(); i.src = src; });
+
+if (CONFIG.AUDIO_SRC) { music.src = CONFIG.AUDIO_SRC; document.getElementById("audioPick").style.display = "none"; }
+document.getElementById("audioFile").addEventListener("change", e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  music.src = URL.createObjectURL(f);
+  document.getElementById("audioLabel").textContent = "Soundtrack: " + f.name;
+});
+
+function makeOrder(){
+  order = CONFIG.IMAGES.map((_, i) => i);
+  if (CONFIG.SHUFFLE) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+}
+
+function showSlide(n, fadeMs){
+  const life = CONFIG.HOLD_MS + CONFIG.FADE_MS;
+  const el = document.createElement("div");
+  el.className = "slide";
+  const img = document.createElement("img");
+  img.src = CONFIG.IMAGES[order[n % order.length]];
+  img.alt = "";
+  el.appendChild(img);
+  stage.appendChild(el);
+
+  const dir = n % 2 === 0 ? 1 : -1;
+  const px = CONFIG.PAN_PX_PCT * dir;
+  const origins = ["50% 50%","40% 55%","60% 45%","50% 60%"];
+  img.style.transformOrigin = origins[n % origins.length];
+
+  img.animate(
+    [{ transform: `scale(${CONFIG.ZOOM_FROM}) translate(${-px/2}%, 0%)` },
+     { transform: `scale(${CONFIG.ZOOM_TO}) translate(${px/2}%, 0%)` }],
+    { duration: life, easing: CONFIG.ZOOM_EASE, fill: "forwards" }
+  );
+
+  el.animate([{ opacity: 0 }, { opacity: 1 }],
+    { duration: fadeMs, easing: CONFIG.FADE_EASE, fill: "forwards" });
+
+  const prev = current;
+  current = el;
+  if (prev) setTimeout(() => prev.remove(), fadeMs + 80);
+}
+
+function tick(){
+  if (!running) return;
+  idx++;
+  if (idx >= order.length) {
+    if (!CONFIG.LOOP) return;
+    const last = order[order.length - 1];
+    idx = 0;
+    if (CONFIG.SHUFFLE) {
+      makeOrder();
+      if (order.length > 1 && order[0] === last) { const j = 1 + Math.floor(Math.random() * (order.length - 1)); [order[0], order[j]] = [order[j], order[0]]; }
+    }
+  }
+  showSlide(idx, CONFIG.FADE_MS);
+  timer = setTimeout(tick, CONFIG.HOLD_MS);
+}
+
+function start(){
+  if (running) return;
+  running = true;
+  makeOrder(); idx = 0;
+  document.body.classList.add("running");
+  startEl.classList.add("gone");
+  try { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(()=>{}); } catch(e){}
+  if (music.src) { try { music.currentTime = 0; music.play().catch(()=>{}); } catch(e){} }
+  showSlide(0, 1); // first slide is in place instantly, hidden under the black layer
+  black.animate([{ opacity: 1 }, { opacity: 0 }],
+    { duration: CONFIG.INTRO_FADE_MS, easing: "ease-in", fill: "forwards" });
+  timer = setTimeout(tick, CONFIG.HOLD_MS);
+}
+
+function stop(){
+  running = false; clearTimeout(timer);
+  document.body.classList.remove("running");
+  try { music.pause(); } catch(e){}
+  stage.innerHTML = ""; current = null;
+  black.getAnimations().forEach(a => a.cancel());
+  black.style.opacity = 1;
+  startEl.classList.remove("gone");
+}
+
+const fsBtn = document.getElementById("fsBtn");
+fsBtn.addEventListener("click", () => {
+  const d = document, el = d.documentElement;
+  if (d.fullscreenElement) { d.exitFullscreen().catch(()=>{}); return; }
+  let p;
+  try { p = el.requestFullscreen ? el.requestFullscreen() : Promise.reject(); } catch(e){ p = Promise.reject(e); }
+  p.catch(() => { document.getElementById("hint").textContent = "Full screen blocked here. Press F11 (Windows) or Cmd+Ctrl+F (Mac)"; });
+});
+document.addEventListener("fullscreenchange", () => { fsBtn.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
+
+document.getElementById("startBtn").addEventListener("click", start);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && running) stop(); });
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && running) stop(); });
+</script>
+</body>
+</html>
