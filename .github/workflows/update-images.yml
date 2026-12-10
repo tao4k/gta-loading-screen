@@ -1,0 +1,46 @@
+name: Update image list
+
+# Whenever something in the img folder is added, changed or deleted,
+# rebuild images.json so the site shows exactly what is in that folder.
+on:
+  push:
+    paths:
+      - "img/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images.json
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          exts = (".jpg", ".jpeg", ".png", ".webp")
+          key = lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+          names = sorted(
+              (n for n in os.listdir("img") if n.lower().endswith(exts) and not n.startswith(".")),
+              key=key,
+          )
+          with open("images.json", "w") as f:
+              json.dump(["img/" + n for n in names], f, indent=1)
+              f.write("\n")
+          print(len(names), "images listed")
+          PY
+
+      - name: Commit if it changed
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add images.json
+          if git diff --cached --quiet; then
+            echo "No change"
+          else
+            git commit -m "Update image list"
+            git push
+          fi
