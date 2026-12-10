@@ -81,6 +81,22 @@ let timer = null, running = false, idx = 0, order = [], current = null;
 
 CONFIG.IMAGES.forEach(src => { const i = new Image(); i.src = src; });
 
+// When served by serve.py, images.json lists whatever is in the img/ folder,
+// so new images appear on their own. Anywhere else this quietly falls back to
+// the IMAGES list above.
+async function loadImageList(){
+  try {
+    const r = await fetch("images.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const list = await r.json();
+    if (Array.isArray(list) && list.length) {
+      CONFIG.IMAGES = list;
+      list.forEach(src => { const i = new Image(); i.src = src; });
+    }
+  } catch (e) { /* keep the built-in list */ }
+}
+loadImageList();
+
 if (CONFIG.AUDIO_SRC) { music.src = CONFIG.AUDIO_SRC; document.getElementById("audioPick").style.display = "none"; }
 document.getElementById("audioFile").addEventListener("change", e => {
   const f = e.target.files && e.target.files[0];
@@ -90,7 +106,7 @@ document.getElementById("audioFile").addEventListener("change", e => {
 });
 
 function makeOrder(){
-  order = CONFIG.IMAGES.map((_, i) => i);
+  order = CONFIG.IMAGES.slice();
   if (CONFIG.SHUFFLE) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
 }
 
@@ -99,7 +115,7 @@ function showSlide(n, fadeMs){
   const el = document.createElement("div");
   el.className = "slide";
   const img = document.createElement("img");
-  img.src = CONFIG.IMAGES[order[n % order.length]];
+  img.src = order[n % order.length];
   img.alt = "";
   el.appendChild(img);
   stage.appendChild(el);
@@ -126,6 +142,7 @@ function showSlide(n, fadeMs){
 function tick(){
   if (!running) return;
   idx++;
+  if (idx === 1) loadImageList(); // pick up new images for the next round
   if (idx >= order.length) {
     if (!CONFIG.LOOP) return;
     const last = order[order.length - 1];
@@ -143,6 +160,7 @@ function start(){
   if (running) return;
   running = true;
   makeOrder(); idx = 0;
+  loadImageList();
   document.body.classList.add("running");
   startEl.classList.add("gone");
   try { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(()=>{}); } catch(e){}
